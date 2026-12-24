@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f3f4ef" />
+    <meta name="description" content="Tomato Live: race-safe dispatch, rider tracking, and grounded delivery support." />
+    <title>Tomato Live — Dispatch OS</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="/app.css" />
+    <link rel="stylesheet" href="/support-overrides.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <a class="brand" href="/" aria-label="Tomato Live home">
+          <span class="brand-mark"><i></i></span>
+          <span class="brand-word">tomato<span>live</span></span>
+        </a>
+        <div class="nav-label">WORKSPACE</div>
+        <nav>
+          <a class="nav-item active" href="#dispatch"><span class="nav-icon">◉</span> Dispatch floor <span class="nav-count">01</span></a>
+          <a class="nav-item" href="#tracking"><span class="nav-icon">⌖</span> Live tracking</a>
+          <a class="nav-item" href="#support"><span class="nav-icon">✳</span> Support copilot</a>
+        </nav>
+        <div class="side-rule"></div>
+        <div class="nav-label">SERVICE HEALTH</div>
+        <div class="health-row"><span class="pulse-dot"></span><span>Dispatch queue</span><strong id="queue-state">ready</strong></div>
+        <div class="health-row"><span class="pulse-dot"></span><span>Location stream</span><strong>live</strong></div>
+        <div class="health-row"><span class="pulse-dot amber"></span><span>Payment rail</span><strong>mock</strong></div>
+        <div class="side-bottom">
+          <div class="city-chip"><span class="city-pin">⌖</span><div><b>Bengaluru</b><small>INDIA · CITY 01</small></div><span class="chevron">⌄</span></div>
+          <a class="docs-link" href="/docs" target="_blank"><span>↗</span> API reference</a>
+          <div class="profile"><div class="avatar">TL</div><div><b>Tomato Live</b><small>Dispatch operator</small></div><span class="profile-more">···</span></div>
+        </div>
+      </aside>
+
+      <main class="main-content" id="dispatch">
+        <header class="topbar">
+          <div class="crumb"><span>Operations</span><b>/</b><strong>Dispatch floor</strong></div>
+          <div class="top-actions"><span class="clock"><i class="pulse-dot"></i> SYSTEM ONLINE</span><a class="top-docs" href="/docs" target="_blank">API docs ↗</a><div class="mini-avatar">TL</div></div>
+        </header>
+
+        <section class="page-heading">
+          <div><div class="eyebrow"><span class="eyebrow-line"></span> DELIVERY CONTROL · 01</div><h1>Good service<br /><em>moves together.</em></h1><p>Every order finds its rider. Every customer sees the way.</p></div>
+          <div class="heading-note"><span class="note-kicker">THE LIVE LOOP</span><div><b>01</b><span>Order</span><i>→</i><b>02</b><span>Match</span><i>→</i><b>03</b><span>Deliver</span></div><small>Asynchronous by design. Precise by default.</small></div>
+        </section>
+
+        <section class="metric-grid" aria-label="Operations metrics">
+          <article class="metric-card featured"><div class="metric-top"><span>ACTIVE DISPATCH</span><span class="metric-symbol">↗</span></div><div class="metric-value" id="active-count">—</div><div class="metric-foot"><span class="metric-live"></span> <span id="active-caption">Waiting for a live run</span></div><div class="metric-spark spark-one"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></article>
+          <article class="metric-card"><div class="metric-top"><span>RIDER SUPPLY</span><span class="metric-symbol green">⌖</span></div><div class="metric-value" id="rider-count">—<small> online</small></div><div class="metric-foot"><span class="metric-tag">60s heartbeat</span><span class="metric-muted">· Redis GEO</span></div><div class="metric-spark spark-two"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></article>
+          <article class="metric-card"><div class="metric-top"><span>OFFER WINDOW</span><span class="metric-symbol orange">◷</span></div><div class="metric-value">30<small> sec</small></div><div class="metric-foot"><span class="metric-tag orange-tag">Auto re-offer</span><span class="metric-muted">· capacity reserved</span></div><div class="metric-spark spark-three"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></article>
+          <article class="metric-card"><div class="metric-top"><span>TRACKING STREAM</span><span class="metric-symbol purple">⌁</span></div><div class="metric-value" id="stream-value">—<small> SSE</small></div><div class="metric-foot"><span class="metric-tag">Redis pub/sub</span><span class="metric-muted">· ETA refresh</span></div><div class="metric-spark spark-four"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></article>
+        </section>
+
+        <section class="work-grid">
+          <article class="panel map-panel" id="tracking">
+            <div class="panel-head"><div><div class="panel-eyebrow">LIVE VIEW <span class="live-label"><i></i> STREAMING</span></div><h2>One city. One moving picture.</h2></div><button class="icon-button" title="Center map" id="center-map">⌖</button></div>
+            <div class="map-canvas" id="map-canvas">
+              <div class="map-wash"></div><div class="map-grid"></div>
+              <svg class="route-svg" viewBox="0 0 720 340" preserveAspectRatio="none" aria-hidden="true"><path class="route-shadow" d="M170 236 C218 216 218 132 308 151 S426 214 481 141 S568 117 613 89"/><path class="route-line" d="M170 236 C218 216 218 132 308 151 S426 214 481 141 S568 117 613 89"/><circle class="route-node" cx="170" cy="236" r="7"/><circle class="route-node end" cx="613" cy="89" r="7"/></svg>
+              <div class="map-road road-a"></div><div class="map-road road-b"></div><div class="map-road road-c"></div><div class="map-road road-d"></div>
+              <div class="map-block block-a"></div><div class="map-block block-b"></div><div class="map-block block-c"></div><div class="map-block block-d"></div><div class="map-block block-e"></div><div class="map-block block-f"></div>
+              <div class="map-label label-neighborhood">INDIRANAGAR <span>12TH MAIN</span></div><div class="map-label label-park">▧ <span>DEFENCE COLONY PARK</span></div><div class="map-label label-market">100 FEET ROAD</div>
+              <div class="map-marker restaurant-marker" id="restaurant-marker"><span class="marker-core">T</span><span class="marker-label">KITCHEN <b>READY</b></span></div>
+              <div class="map-marker rider-marker" id="rider-marker"><span class="rider-ring"></span><span class="rider-icon">↗</span><span class="marker-label rider-label">RIDER <b>ONLINE</b></span></div>
+              <div class="map-marker home-marker" id="home-marker"><span class="home-icon">⌂</span><span class="marker-label home-label">DROP <b>LIVE</b></span></div>
+              <div class="map-legend"><span><i class="legend-kitchen">T</i> Kitchen</span><span><i class="legend-rider">↗</i> Rider</span><span><i class="legend-home">⌂</i> Customer</span></div>
+              <div class="map-zoom"><button>+</button><button>−</button></div>
+              <div class="map-empty" id="map-empty"><div class="empty-compass">⌖</div><b>Your next order, in motion.</b><span>Launch a sandbox run to see a live dispatch appear here.</span></div>
+              <div class="map-order-pill" id="map-order-pill" hidden><span class="mini-pulse"></span><b id="map-order-id">ORD—</b><span>·</span><span id="map-order-status">DISPATCHING</span></div>
+            </div>
+            <div class="map-footer"><div><span class="footer-label">DISPATCH METHOD</span><b>Nearest available · capacity aware</b></div><div><span class="footer-label">ETA MODEL</span><b>Urban-adjusted · recalculates on ping</b></div><div class="scale"><span>0</span><i></i><span>1 km</span></div></div>
+          </article>
+
+          <aside class="panel dispatch-panel">
+            <div class="panel-head dispatch-head"><div><div class="panel-eyebrow">DISPATCH QUEUE <span class="queue-dot"></span></div><h2>Next up</h2></div><span class="queue-count" id="queue-count">0</span></div>
+            <div class="queue-body" id="queue-body"><div class="queue-empty"><span>↗</span><b>No orders in queue</b><small>When a kitchen marks an order ready, the closest free rider gets the first offer.</small></div></div>
+            <div class="dispatch-explainer"><div class="explainer-icon">✳</div><div><b>Smart match, with a safety net.</b><p>One rider at a time. If they don’t accept in 30 seconds, the offer moves on automatically.</p></div></div>
+            <button class="run-button" id="run-demo"><span class="run-icon">▶</span><span><b>Run a live sandbox</b><small>Create → pay → dispatch → track</small></span><span class="run-arrow">↗</span></button>
+            <div class="test-caption"><span class="test-icon">◈</span> Isolated actors · mock provider event · no setup needed</div>
+          </aside>
+        </section>
+
+        <section class="bottom-grid">
+          <article class="panel order-panel">
+            <div class="panel-head"><div><div class="panel-eyebrow">ORDER JOURNEY</div><h2 id="order-heading">The handoff, in full.</h2></div><span class="order-code" id="order-code">NO ACTIVE ORDER</span></div>
+            <div class="journey" id="journey">
+              <div class="journey-step done"><span class="step-dot">✓</span><div><b>Order placed</b><small>Payment verified</small></div><span class="step-time">—</span></div>
+              <div class="journey-step active"><span class="step-dot">02</span><div><b>Rider match</b><small>Nearest available rider</small></div><span class="step-time">—</span></div>
+              <div class="journey-step"><span class="step-dot">03</span><div><b>On the way</b><small>Live ETA starts here</small></div><span class="step-time">—</span></div>
+              <div class="journey-step"><span class="step-dot">04</span><div><b>At your door</b><small>Handoff confirmed</small></div><span class="step-time">—</span></div>
+            </div>
+            <div class="journey-bottom"><div><span class="footer-label">CURRENT ETA</span><b id="eta-value">Waiting for dispatch</b></div><button class="outline-button" id="advance-order" disabled>Confirm pickup <span>↗</span></button></div>
+          </article>
+
+          <article class="panel copilot-panel" id="support">
+            <div class="panel-head"><div><div class="panel-eyebrow">TOMATO COPILOT <span class="copilot-spark">✳</span></div><h2>Answers with receipts.</h2></div><div class="copilot-orb">✳</div></div>
+            <p class="copilot-intro">Support checks the order and dispatch events first. If the system doesn’t know, it says so.</p>
+            <div class="suggested-questions">
+              <button data-question="Where is my order?">“Where is my order?” <span>↗</span></button>
+              <button data-question="Why is it late?">“Why is it late?” <span>↗</span></button>
+              <button data-question="What is the cancellation policy?">“Cancellation policy?” <span>↗</span></button>
+              <button data-question="Can I change my delivery address?">“Change address?” <span>↗</span></button>
+            </div>
+            <form class="copilot-form" id="copilot-form">
+              <label class="sr-only" for="copilot-input">Ask the support copilot</label>
+              <input id="copilot-input" maxlength="500" placeholder="Ask about policies or this order…" autocomplete="off" />
+              <button type="submit" aria-label="Send question">↗</button>
+            </form>
+            <div class="copilot-answer" id="copilot-answer"><span class="answer-line"></span><span>Grounded in order events · no status invented</span></div>
+            <div class="tool-readout" id="tool-readout" hidden></div>
+          </article>
+        </section>
+        <footer class="page-footer"><span>© 2026 TOMATO LIVE</span><span>BUILT FOR THE MOMENT BEFORE “WHERE IS MY ORDER?”</span><span><a href="/docs" target="_blank">OPENAPI ↗</a></span></footer>
+      </main>
+      <div class="toast" id="toast" role="status"></div>
+      <div class="busy-overlay" id="busy-overlay"><div class="busy-card"><div class="busy-spinner"></div><b id="busy-title">Bringing the city online</b><span id="busy-copy">Creating riders, a kitchen and a hungry customer.</span><div class="busy-progress"><i id="busy-progress"></i></div></div></div>
+    </div>
+    <script src="/app.js" defer></script>
+  </body>
+</html>

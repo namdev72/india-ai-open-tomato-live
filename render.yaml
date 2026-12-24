@@ -1,0 +1,39 @@
+services:
+  - type: web
+    name: tomato-live-api
+    runtime: docker
+    plan: starter
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: tomato-live-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: redis
+          name: tomato-live-redis
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: WEBHOOK_SECRET
+        sync: false
+      - key: EVAL_MODE
+        value: "true"
+      - key: DISPATCH_RADIUS_KM
+        value: "5"
+      - key: OFFER_TTL_SECONDS
+        value: "30"
+      - key: LOCATION_TTL_SECONDS
+        value: "60"
+  - type: redis
+    name: tomato-live-redis
+    plan: starter
+    maxmemoryPolicy: allkeys-lru
+databases:
+  - name: tomato-live-db
+    plan: basic-256mb
+    databaseName: tomato_live
+    user: tomato
