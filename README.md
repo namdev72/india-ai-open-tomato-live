@@ -2,9 +2,40 @@
 
 Tomato Live is a race-safe order dispatch and live-tracking backend for a single city. It includes a compact operations console that runs a full sandbox order against the real API.
 
-For the India AI Open AI Engineer support-agent brief, the support copilot combines an explicit store-policy tool, live order tracking, dispatch delay diagnostics, and conservative human escalation for safety/account-sensitive or uncertain requests.
+For the India AI Open backend challenge, the support copilot combines grounded order tracking, dispatch delay diagnostics, and explicit tool readouts instead of inventing a status.
 
 **Core idea:** payment-gated state transitions feed a durable PostgreSQL queue. A background worker offers each READY order to the nearest online rider who has reserved capacity. A 30 second lease moves timed-out offers forward automatically. Redis GEO handles live proximity while expiring heartbeats make quiet riders go offline without location-table write churn.
+
+## Local product screenshots
+
+The screenshots below are from the locally deployed demo. They are included so evaluators can review the built operator experience without installing or running the project.
+
+### Dispatch operations overview
+
+![Tomato Live dispatch operations overview](docs/screenshots/01-dispatch-overview.png)
+
+The console shows service health, dispatch metrics, the city map, queue state, order journey, live ETA, and the support copilot entry point.
+
+### Live sandbox dispatch
+
+![Tomato Live live sandbox dispatch](docs/screenshots/02-live-dispatch.png)
+
+The live sandbox creates evaluation actors, submits and pays an order, moves it through legal restaurant states, finds and accepts a rider offer, opens live tracking, and exposes the pickup/delivery controls.
+
+### Grounded support copilot
+
+![Tomato Live grounded support copilot](docs/screenshots/03-support-copilot.png)
+
+The copilot combines suggested questions and free-text input with tool readouts. Answers are based on store-policy lookup, live order tracking, dispatch diagnostics, and conservative escalation rather than invented status.
+
+To run the same local visual demo:
+
+```powershell
+npm install
+npm run demo
+```
+
+Then open `http://localhost:3000`. The local demo server is intentionally isolated and does not require PostgreSQL, Redis, Docker, or secrets. The production backend is started with `npm run dev` after configuring PostgreSQL and Redis as described below.
 
 ## Run locally
 
