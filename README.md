@@ -52,7 +52,7 @@ The API starts at `http://localhost:3000`, the dispatch console is `/`, and Open
 
 The console's **Run a live sandbox** button creates isolated evaluation actors, creates an order with an idempotency key, runs the evaluation-only mock payment, advances the restaurant state, lets the queue worker find and reserve a rider, accepts the offer, and opens an SSE tracker. Confirm pickup to start simulated 5 second rider pings; confirm delivery to release rider capacity. The evaluation payment helper is only registered when `EVAL_MODE=true` and uses the same idempotent payment processor as the signature-verified webhook.
 
-For the 100-rider / 200-order load scenario, run `npm run simulate` after starting the API with `EVAL_MODE=true`. It creates 100 capacity-2 riders, 10 kitchens, and 200 paid READY orders, then drives rider offer acceptance and moving 5 second location pings for two minutes. Set `API_URL` and optionally `SIM_DURATION_SECONDS` to change the target and run time.
+For the 100-rider / 300-order load scenario, run `npm run simulate` after starting the API with `EVAL_MODE=true`. It creates 100 capacity-2 riders, 10 kitchens, and 300 paid READY orders, then drives rider offer acceptance and moving 5 second location pings for two minutes. Set `API_URL` and optionally `SIM_DURATION_SECONDS` to change the target and run time.
 
 ## Required API contract
 

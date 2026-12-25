@@ -154,7 +154,7 @@ async function runDemo() {
     }
     if (!selectedOffer) throw new Error("No rider offer appeared. Check the dispatch worker and Redis GEO service.");
     busy(true, "Rider accepted", `Offer had ${Math.round(selectedOffer.distance_m)} metres to pickup.`, 84);
-    await api(`/api/riders/${state.rider.id}/offers/accept`, { method: "POST", token: state.rider.token, body: { offer_id: selectedOffer.offer_id } });
+    await api(`/api/riders/${state.rider.id}/offers/${selectedOffer.offer_id}/accept`, { method: "POST", token: state.rider.token });
     state.riderLocation = { lat: center.lat, lng: center.lng };
     state.tripProgress = 0;
     renderSnapshot({ order: { id: state.order.id, status: "READY", total: state.order.total, currency: "INR", updated_at: new Date().toISOString() }, rider: { id: state.rider.id, name: `Eval Rider ${state.actors.riders.indexOf(state.rider) + 1}`, location: { ...state.riderLocation, updated_at: new Date().toISOString() } }, eta_minutes: 8 });

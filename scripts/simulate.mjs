@@ -28,17 +28,17 @@ async function forEachLimit(items, limit, fn) {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 console.log(`Tomato Live simulator · ${baseUrl}`);
-console.log("Seeding 100 riders, 10 kitchens and 200 customers…");
+console.log("Seeding 100 riders, 10 kitchens and 300 customers…");
 const actors = await call("/api/eval/actors", {
   method: "POST",
-  body: { riders: 100, restaurants: 10, customers: 200, near: center, rider_capacity: 2 }
+  body: { riders: 100, restaurants: 10, customers: 300, near: center, rider_capacity: 2 }
 });
 const riders = actors.riders;
 const restaurants = actors.restaurants;
 const customers = actors.customers;
 
-console.log("Creating and payment-clearing 200 orders…");
-const orders = new Array(200);
+console.log("Creating and payment-clearing 300 orders…");
+const orders = new Array(300);
 await forEachLimit(orders, 20, async (_unused, index) => {
   const customer = customers[index];
   const restaurant = restaurants[index % restaurants.length];
@@ -71,7 +71,7 @@ for (let tick = 0; tick < Math.ceil(durationSeconds / 5); tick++) {
     const offers = await call(`/api/riders/${rider.id}/offers`, { token: rider.token });
     for (const offer of offers.offers.slice(0, Math.max(0, rider.capacity - rider.active.length))) {
       try {
-        await call(`/api/riders/${rider.id}/offers/accept`, { method: "POST", token: rider.token, body: { offer_id: offer.offer_id } });
+        await call(`/api/riders/${rider.id}/offers/${offer.offer_id}/accept`, { method: "POST", token: rider.token });
         const order = orders.find((candidate) => candidate.id === offer.order_id);
         if (order && !order.accepted) {
           order.accepted = true;

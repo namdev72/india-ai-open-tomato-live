@@ -41,13 +41,16 @@ const server = http.createServer(async (req, res) => {
     if (pathname === "/health") return json(res, 200, { status: "ok", mode: "local-demo" });
 
     if (pathname === "/api/eval/actors" && req.method === "POST") {
-      await readJson(req);
-      const riders = Array.from({ length: 7 }, (_, i) => ({ id: randomUUID(), token: `rider-${i}`, capacity: 2 }));
+      const body = await readJson(req);
+      const riderCount = Number(body.riders ?? 0);
+      const restaurantCount = Number(body.restaurants ?? 0);
+      const customerCount = Number(body.customers ?? 0);
+      const riders = Array.from({ length: riderCount }, (_, i) => ({ id: randomUUID(), token: `rider-${i}`, capacity: body.rider_capacity ?? 2 }));
       state.rider = { id: riders[0].id, name: "Eval Rider 1" };
       return json(res, 200, {
         riders,
-        restaurants: [{ id: randomUUID(), token: "restaurant-demo" }],
-        customers: [{ id: randomUUID(), token: "customer-demo" }]
+        restaurants: Array.from({ length: restaurantCount }, () => ({ id: randomUUID(), token: "restaurant-demo" })),
+        customers: Array.from({ length: customerCount }, () => ({ id: randomUUID(), token: "customer-demo" }))
       });
     }
 
