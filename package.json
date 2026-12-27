@@ -4,7 +4,7 @@
   "type": "module",
   "private": true,
   "description": "Race-safe order dispatch, rider tracking, and grounded support for Tomato Live",
-  "engines": { "node": ">=22" },
+  "engines": { "node": ">=22 <23" },
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "demo": "node scripts/demo-server.mjs",
@@ -13,6 +13,7 @@
     "migrate": "tsx src/migrate.ts",
     "test": "tsx --test test/*.test.ts",
     "simulate": "node scripts/simulate.mjs",
+    "simulate:offline": "node scripts/simulate-offline.mjs",
     "sign:webhook": "node scripts/sign-webhook.mjs"
   },
   "dependencies": {

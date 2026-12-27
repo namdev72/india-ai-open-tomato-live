@@ -83,8 +83,6 @@ await app.register(registerApi);
 app.get("/", async (_request, reply) => reply.type("text/html; charset=utf-8").send(await readFile("public/index.html", "utf8")));
 app.get("/app.css", async (_request, reply) => reply.type("text/css; charset=utf-8").send(await readFile("public/app.css", "utf8")));
 app.get("/app.js", async (_request, reply) => reply.type("application/javascript; charset=utf-8").send(await readFile("public/app.js", "utf8")));
-app.get("/support-overrides.css", async (_request, reply) => reply.type("text/css; charset=utf-8").send(await readFile("public/support-overrides.css", "utf8")));
-
 let stopWorker: (() => void) | undefined;
 let shuttingDown = false;
 async function shutdown(signal: string) {

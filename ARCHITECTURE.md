@@ -1,5 +1,7 @@
 # Architecture
 
+The deployed product is API-first. The root page is an optional dispatch walkthrough: it creates two nearby evaluation orders, shows their shared rider offer on a map, and follows server-sent tracking updates. The support panel demonstrates M7 against the same order records.
+
 ## Runtime shape
 
 ```mermaid
@@ -39,10 +41,10 @@ stateDiagram-v2
 
 ## Dispatch sequence
 
-1. Restaurant moves an already-paid order to READY. The same SQL transaction inserts a durable queue job.
+1. Restaurant moves an already-paid order to READY. The same SQL transaction inserts a durable queue job scheduled two seconds later so a second ready order can join the route.
 2. A worker claims jobs with `FOR UPDATE SKIP LOCKED`, reads the restaurant coordinates, searches Redis GEO inside the configured radius, and discards riders whose TTL heartbeat expired.
-3. The worker locks the order row and then the candidate rider profile. It counts active deliveries plus unexpired offers under that lock. If capacity remains, it creates one 30-second pending offer and an expiry job in the same transaction.
-4. Acceptance locks the offer and order, then the rider. It checks the offer deadline, current order state, and current reserved capacity again before recording `assigned_rider_id`.
+3. The worker may pair the order with one other READY order from the same restaurant when both drop-offs are within 1 km and both orders became ready within five minutes. It locks the order rows in ID order and then the candidate rider profile. It counts active deliveries plus unexpired offers under that lock. If capacity remains, it creates one 30-second route offer (one or two order rows) and a batch expiry job in the same transaction.
+4. Acceptance locks all order rows in ID order, then the route offers and rider. It checks the offer deadline, every order state, and current reserved capacity again before assigning the route together. Decline and expiry also move all still-open orders in the route back to dispatch together.
 5. Expiry or decline releases that rider's reservation and queues the next nearest untried rider. A stale accept at the deadline gets `409 OFFER_EXPIRED`.
 
 ### Invariants
@@ -50,6 +52,7 @@ stateDiagram-v2
 - One partial unique index allows one PENDING offer per order.
 - A rider row lock serializes capacity reservations across concurrent orders.
 - Pending offers count against rider capacity before they are accepted.
+- A route batch has at most two orders, shares one restaurant pickup, and reserves both rider capacity slots as one offer.
 - An accepted delivery counts against capacity until the order reaches DELIVERED or CANCELLED.
 - An offer cannot be accepted once the server-side expiry has passed.
 - Queue writes share a transaction with the order transition that requires them.
@@ -74,5 +77,5 @@ For each match attempt, the worker compares recent READY demand with live nearby
 
 - PostgreSQL is both the system of record and the durable work queue. This removes a second queue service and preserves the order-to-job commit guarantee. At much higher queue throughput, the same job contract can move to a dedicated broker.
 - Redis is the ephemeral location and tracking bus. It is not the order source of truth. If Redis restarts, riders become offline until they send their next heartbeat.
-- The console is intentionally small and uses an illustrated city view; backend dispatch and ETA are real. A map tile/routing API would improve road presentation and routing accuracy but is not required to operate or evaluate the API.
+- The console focuses on service health, route assignment, order progress, live ETA, and grounded support. Evaluation actors and orders are created only when the sandbox is started.
 - The payment processor is mock-only. Webhook verification and idempotency are real; settlement/refund integrations require a provider account and its credentials.

@@ -1,225 +1,643 @@
 const $ = (selector) => document.querySelector(selector);
-const state = { actors: null, order: null, rider: null, restaurant: null, customer: null, trackingController: null, pingTimer: null, tripProgress: 0, phase: "idle", lastPing: 0 };
+const svgNS = "http://www.w3.org/2000/svg";
+const MAP_ZOOM = 14;
+const TILE_SIZE = 256;
+const MAP_CENTER = { lat: 12.9716, lng: 77.5946 };
 
-function toast(message, isError = false) {
-  const node = $("#toast");
-  node.textContent = message;
-  node.className = `toast show${isError ? " error" : ""}`;
-  clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => node.classList.remove("show"), 3600);
-}
+const state = {
+  actors: null,
+  orders: [],
+  routeOrderIds: [],
+  order: null,
+  rider: null,
+  restaurant: null,
+  customer: null,
+  secondaryCustomer: null,
+  offer: null,
+  isHealthy: false,
+  isRunning: false,
+  demoMode: false,
+  phase: "idle",
+  riderLocation: null,
+  restaurantLocation: MAP_CENTER,
+  tripProgress: 0,
+  trackingController: null,
+  pingTimer: null,
+  mapTileKey: "",
+  supportBusy: false
+};
 
-function busy(on, title = "Bringing the city online", copy = "Creating riders, a kitchen and a hungry customer.", progress = 12) {
-  $("#busy-overlay").classList.toggle("show", on);
-  $("#busy-title").textContent = title;
-  $("#busy-copy").textContent = copy;
-  $("#busy-progress").style.width = `${progress}%`;
-  $("#run-demo").disabled = on;
-}
-
-async function api(path, { method = "GET", token, body, headers = {} } = {}) {
+async function api(path, options = {}) {
+  const headers = {
+    ...(options.body === undefined ? {} : { "Content-Type": "application/json" }),
+    ...(options.token ? { Authorization: "Bearer " + options.token } : {}),
+    ...(options.headers || {})
+  };
   const response = await fetch(path, {
-    method,
-    headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...headers },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) })
+    method: options.method || "GET",
+    headers,
+    cache: "no-store",
+    ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) })
   });
-  let data;
-  try { data = await response.json(); } catch { data = {}; }
-  if (!response.ok) throw new Error(data?.error?.message ?? `Request failed (${response.status})`);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data?.error?.message || data?.message || "Request failed (" + response.status + ")");
   return data;
 }
 
-function delay(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
+function setRunStatus(message, isError = false) {
+  const status = $("#run-status");
+  status.textContent = message;
+  status.classList.toggle("error", isError);
+}
+
+function logEvent(title, detail) {
+  const list = $("#event-log");
+  const empty = list.querySelector(".activity-empty");
+  if (empty) empty.remove();
+  const row = document.createElement("li");
+  const time = document.createElement("time");
+  const heading = document.createElement("strong");
+  const text = document.createElement("span");
+  time.textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  heading.textContent = title;
+  text.textContent = detail || "";
+  row.append(time, heading, text);
+  list.prepend(row);
+  while (list.children.length > 10) list.lastElementChild.remove();
+}
+
+function clearActivity() {
+  const list = $("#event-log");
+  list.replaceChildren();
+  const empty = document.createElement("li");
+  empty.className = "activity-empty";
+  empty.textContent = "No dispatch events yet.";
+  list.append(empty);
+}
+
+function statusLabel(status) {
+  return String(status || "UNKNOWN").replaceAll("_", " ").toLowerCase().replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function orderShortId(order) {
+  return "ORD-" + String(order?.id || "").slice(0, 8).toUpperCase();
+}
+
+function activeOrderIds() {
+  return state.routeOrderIds.length ? state.routeOrderIds : state.order ? [state.order.id] : [];
+}
+
+function updateControls() {
+  $("#run-demo").disabled = state.isRunning || !state.isHealthy;
+  $("#advance-order").disabled = !state.rider || ["DELIVERED", "CANCELLED"].includes(state.phase) || state.isRunning;
+  const supportEnabled = Boolean(state.order && state.customer) && !state.supportBusy;
+  $("#support-input").disabled = !supportEnabled;
+  $("#send-question").disabled = !supportEnabled;
+}
+
+function createOrder(customer, restaurant, itemName, total, delivery, suffix) {
+  return api("/api/orders", {
+    method: "POST",
+    token: customer.token,
+    headers: { "Idempotency-Key": "dispatch-" + crypto.randomUUID() + "-" + suffix },
+    body: {
+      restaurant_id: restaurant.id,
+      items: [{ name: itemName, quantity: 1, unit_price: total }],
+      total,
+      delivery,
+      notes: "Leave at the door"
+    }
+  }).then((order) => {
+    order.total = Number(order.total || total);
+    order.item = itemName;
+    order.restaurant = "Eval Kitchen";
+    order.area = "Bengaluru";
+    order.restaurant_location = state.restaurantLocation;
+    order.delivery = delivery;
+    order.eta_minutes = null;
+    state.orders.push(order);
+    return order;
+  });
+}
+
+async function setOrderStatus(order, token, status) {
+  const result = await api("/api/orders/" + order.id + "/status", { method: "POST", token, body: { status } });
+  order.status = result.status || status;
+  return result;
+}
+
+function routeOrders() {
+  return state.routeOrderIds.map((id) => state.orders.find((order) => order.id === id)).filter(Boolean);
+}
+
+function renderOrderRows() {
+  const list = $("#route-orders");
+  list.replaceChildren();
+  for (const order of routeOrders()) {
+    const row = document.createElement("li");
+    row.className = "route-order";
+    const detail = document.createElement("div");
+    detail.className = "order-detail";
+    const code = document.createElement("code");
+    code.textContent = orderShortId(order);
+    const item = document.createElement("small");
+    item.textContent = order.item || "Order item";
+    detail.append(code, item);
+    const total = document.createElement("strong");
+    total.className = "order-total";
+    total.textContent = "₹" + Number(order.total || 0).toFixed(2);
+    const status = document.createElement("span");
+    status.className = "mini-status " + (["PICKED_UP", "DELIVERED"].includes(order.status) ? "status-green" : "status-amber");
+    status.textContent = statusLabel(order.status);
+    row.append(detail, total, status);
+    list.append(row);
+  }
+}
+
+function setJourney(status) {
+  const paymentDone = status !== "PAYMENT_PENDING";
+  const kitchenDone = ["READY", "PICKED_UP", "DELIVERED"].includes(status);
+  const riderDone = Boolean(state.rider);
+  const deliveryDone = status === "DELIVERED";
+  const done = [paymentDone, kitchenDone, riderDone, deliveryDone];
+  const activeIndex = deliveryDone ? -1 : status === "PAYMENT_PENDING" || status === "PLACED" ? 0 : status === "ACCEPTED" ? 1 : !state.rider ? 2 : 3;
+  document.querySelectorAll(".journey li").forEach((step, index) => {
+    step.classList.toggle("done", done[index]);
+    step.classList.toggle("active", index === activeIndex);
+  });
+  const deliveryCopy = document.querySelector('[data-step="delivery"] small');
+  deliveryCopy.textContent = status === "PICKED_UP" ? "Rider is moving" : deliveryDone ? "Handoff confirmed" : "Confirm handoff";
+}
+
+function renderRoute(snapshot) {
+  if (snapshot?.order?.status && state.order) {
+    state.phase = snapshot.order.status;
+    const current = state.orders.find((item) => item.id === state.order.id);
+    if (current) {
+      current.status = snapshot.order.status;
+      if (snapshot.order.total !== undefined) current.total = Number(snapshot.order.total);
+      if (snapshot.order.delivery) current.delivery = snapshot.order.delivery;
+      if (snapshot.order.restaurant) current.restaurant_location = snapshot.order.restaurant;
+      if (snapshot.eta_minutes !== undefined) current.eta_minutes = snapshot.eta_minutes;
+    }
+  }
+  const routeSize = activeOrderIds().length;
+  const terminal = ["DELIVERED", "CANCELLED"].includes(state.phase);
+  $("#active-count").textContent = terminal ? "0" : String(routeSize);
+  $("#active-caption").textContent = terminal ? "Route complete" : state.order ? statusLabel(state.phase) + " · shared route" : "No active delivery";
+  $("#rider-summary").textContent = state.rider?.name || "Waiting for match";
+  $("#rider-caption").textContent = state.rider ? "Capacity reserved for this route" : "Offers reserve rider capacity";
+  const eta = snapshot?.eta_minutes ?? state.order?.eta_minutes;
+  $("#eta-summary").textContent = eta === null || eta === undefined ? "—" : Number(eta) + " min";
+  $("#stream-summary").textContent = state.trackingController ? "SSE tracking connected" : "Tracking is idle";
+  $("#route-empty").hidden = Boolean(state.order);
+  $("#route-content").hidden = !state.order;
+  $("#map-empty").hidden = Boolean(state.order);
+  $("#map-live-card").hidden = !state.order;
+  const statusPill = $("#map-status");
+  const currentLabel = state.order ? statusLabel(state.phase) : "Waiting";
+  statusPill.textContent = currentLabel;
+  statusPill.className = "status-pill" + (state.phase === "CANCELLED" ? " status-red" : state.rider && !terminal ? " status-green" : "");
+  $("#route-status").textContent = currentLabel;
+  $("#route-status").className = "status-pill" + (state.rider && !terminal ? " status-green" : "");
+  if (state.order) {
+    $("#route-code").textContent = state.offer?.batch_id ? "BATCH-" + state.offer.batch_id.slice(0, 8).toUpperCase() : orderShortId(state.order);
+    $("#route-rider").textContent = state.rider?.name || "Waiting for match";
+    $("#queue-count").textContent = String(routeSize);
+    $("#map-live-order").textContent = routeSize + (routeSize === 1 ? " order · " : " orders · ") + statusLabel(state.phase);
+    $("#map-live-rider").textContent = state.rider ? state.rider.name + " · rider position updating" : "Waiting for rider assignment";
+    $("#advance-order").textContent = state.phase === "PICKED_UP" ? "Confirm delivery" : state.phase === "DELIVERED" ? "Delivered" : "Confirm pickup";
+    $("#route-note").textContent = state.phase === "PICKED_UP"
+      ? "Rider location and ETA refresh from five-second pings."
+      : terminal ? "This route is complete. Rider capacity has been released."
+        : "Both orders are assigned together and keep separate status records.";
+    renderOrderRows();
+    setJourney(state.phase);
+  }
+  renderMap();
+  updateControls();
+}
+
+function svgElement(name, attrs = {}) {
+  const element = document.createElementNS(svgNS, name);
+  for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, String(value));
+  return element;
+}
+
+function worldPixel(point) {
+  const scale = TILE_SIZE * 2 ** MAP_ZOOM;
+  const lat = Math.max(-85, Math.min(85, Number(point.lat)));
+  const sin = Math.sin(lat * Math.PI / 180);
+  return {
+    x: (Number(point.lng) + 180) / 360 * scale,
+    y: (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * scale
+  };
+}
+
+function mapReference() {
+  const points = [];
+  if (state.restaurantLocation) points.push(state.restaurantLocation);
+  for (const order of routeOrders()) if (order.delivery) points.push(order.delivery);
+  if (!points.length) return MAP_CENTER;
+  return {
+    lat: points.reduce((sum, point) => sum + Number(point.lat), 0) / points.length,
+    lng: points.reduce((sum, point) => sum + Number(point.lng), 0) / points.length
+  };
+}
+
+function loadMapTiles(center, width, height) {
+  const key = center.lat.toFixed(5) + ":" + center.lng.toFixed(5) + ":" + width + "x" + height;
+  if (key === state.mapTileKey || width < 20 || height < 20) return;
+  state.mapTileKey = key;
+  const centerPixel = worldPixel(center);
+  const leftPixel = centerPixel.x - width / 2;
+  const topPixel = centerPixel.y - height / 2;
+  const firstX = Math.floor(leftPixel / TILE_SIZE);
+  const firstY = Math.floor(topPixel / TILE_SIZE);
+  const columns = Math.ceil(width / TILE_SIZE) + 1;
+  const rows = Math.ceil(height / TILE_SIZE) + 1;
+  const worldTiles = 2 ** MAP_ZOOM;
+  const layer = $("#map-tiles");
+  layer.replaceChildren();
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      const rawX = firstX + column;
+      const tileX = ((rawX % worldTiles) + worldTiles) % worldTiles;
+      const tileY = firstY + row;
+      if (tileY < 0 || tileY >= worldTiles) continue;
+      const image = document.createElement("img");
+      image.alt = "";
+      image.draggable = false;
+      image.decoding = "async";
+      image.src = "https://tile.openstreetmap.org/" + MAP_ZOOM + "/" + tileX + "/" + tileY + ".png";
+      image.style.left = (rawX * TILE_SIZE - leftPixel) + "px";
+      image.style.top = (tileY * TILE_SIZE - topPixel) + "px";
+      image.addEventListener("error", () => image.classList.add("tile-error"), { once: true });
+      layer.append(image);
+    }
+  }
+}
+
+function projectPoint(point, centerPixel, width, height) {
+  const pixel = worldPixel(point);
+  return { x: width / 2 + pixel.x - centerPixel.x, y: height / 2 + pixel.y - centerPixel.y };
+}
+
+function renderMap() {
+  const viewport = $("#map-viewport");
+  const overlay = $("#map-overlay");
+  const width = viewport.clientWidth;
+  const height = viewport.clientHeight;
+  if (!width || !height) return;
+  const center = mapReference();
+  const centerPixel = worldPixel(center);
+  loadMapTiles(center, width, height);
+  overlay.setAttribute("viewBox", "0 0 " + width + " " + height);
+  overlay.setAttribute("width", String(width));
+  overlay.setAttribute("height", String(height));
+  overlay.replaceChildren();
+
+  const orders = routeOrders();
+  if (!orders.length || !state.restaurantLocation) return;
+  const pickup = projectPoint(state.restaurantLocation, centerPixel, width, height);
+  const stops = orders.map((order) => projectPoint(order.delivery || state.restaurantLocation, centerPixel, width, height));
+  const path = svgElement("path", {
+    d: ["M " + pickup.x + " " + pickup.y].concat(stops.map((point) => "L " + point.x + " " + point.y)).join(" "),
+    class: "route-line"
+  });
+  overlay.append(path);
+
+  const pickupGroup = svgElement("g", { transform: "translate(" + pickup.x + " " + pickup.y + ")" });
+  pickupGroup.append(svgElement("circle", { r: 13, class: "pickup-halo" }));
+  pickupGroup.append(svgElement("circle", { r: 7, class: "pickup-marker" }));
+  const pickupText = svgElement("text", { x: 13, y: -11, class: "map-label" });
+  pickupText.textContent = "PICKUP";
+  pickupGroup.append(pickupText);
+  overlay.append(pickupGroup);
+
+  stops.forEach((point, index) => {
+    const drop = svgElement("g", { transform: "translate(" + point.x + " " + point.y + ")" });
+    drop.append(svgElement("circle", { r: 12, class: "dropoff-halo" }));
+    drop.append(svgElement("circle", { r: 7, class: "dropoff-marker" }));
+    const label = svgElement("text", { x: 11, y: -10, class: "map-label" });
+    label.textContent = "DROP " + (index + 1);
+    drop.append(label);
+    overlay.append(drop);
+  });
+
+  const riderPoint = state.riderLocation ? projectPoint(state.riderLocation, centerPixel, width, height) : pickup;
+  const rider = svgElement("g", { transform: "translate(" + riderPoint.x + " " + riderPoint.y + ")", class: "rider-map-marker" });
+  rider.append(svgElement("circle", { r: 16, class: "rider-pulse-ring" }));
+  rider.append(svgElement("circle", { r: 11, class: "rider-marker" }));
+  const riderGlyph = svgElement("text", { x: 0, y: 4, class: "rider-glyph" });
+  riderGlyph.textContent = "R";
+  rider.append(riderGlyph);
+  overlay.append(rider);
+}
 
 function resetTracking() {
   if (state.trackingController) state.trackingController.abort();
   if (state.pingTimer) clearInterval(state.pingTimer);
   state.trackingController = null;
-  $("#stream-value").innerHTML = `—<small> SSE</small>`;
   state.pingTimer = null;
+  $("#map-feed").textContent = "Waiting for tracking stream";
+  $("#stream-summary").textContent = "Tracking is idle";
 }
 
-function setJourney(status) {
-  const steps = Array.from(document.querySelectorAll(".journey-step"));
-  const index = status === "DELIVERED" ? 4 : status === "PICKED_UP" ? 2 : status === "READY" ? 1 : 0;
-  steps.forEach((step, i) => {
-    step.classList.toggle("done", i < index);
-    step.classList.toggle("active", i === index);
-    const dot = step.querySelector(".step-dot");
-    if (i < index) dot.textContent = "✓";
-    else dot.textContent = `0${i + 1}`;
-  });
-  if (status === "READY") steps[1].querySelector("small").textContent = "Rider reserved · offer accepted";
-  if (status === "PICKED_UP") steps[2].querySelector("small").textContent = "Live rider pings every 5 sec";
-  if (status === "DELIVERED") steps[3].querySelector("small").textContent = "Handoff confirmed";
-}
-
-function renderSnapshot(snapshot) {
-  if (!snapshot?.order) return;
+function updateFromSnapshot(snapshot) {
+  if (!snapshot?.order || !state.order || snapshot.order.id !== state.order.id) return;
   state.phase = snapshot.order.status;
-  const id = snapshot.order.id;
-  $("#active-count").textContent = ["DELIVERED", "CANCELLED"].includes(snapshot.order.status) ? "0" : "01";
-  $("#active-caption").textContent = snapshot.order.status === "DELIVERED" ? "Delivered in this run" : `${snapshot.order.status.replaceAll("_", " ").toLowerCase()} · live order`;
-  $("#map-order-id").textContent = `ORD-${id.slice(0, 6).toUpperCase()}`;
-  $("#map-order-status").textContent = snapshot.order.status.replaceAll("_", " ");
-  $("#map-order-pill").hidden = false;
-  $("#order-code").textContent = `ORD-${id.slice(0, 8).toUpperCase()}`;
-  $("#order-heading").textContent = snapshot.order.status === "DELIVERED" ? "A clean handoff." : "The handoff, in full.";
-  $("#map-empty").classList.add("hidden");
-  $("#rider-marker").style.display = snapshot.rider ? "flex" : "none";
-  $("#eta-value").textContent = snapshot.eta_minutes === null ? (snapshot.rider ? "Waiting for first fresh ping" : "Searching for a rider") : `${snapshot.eta_minutes} min · urban estimate`;
-  if (snapshot.rider?.location) {
-    const location = snapshot.rider.location;
-    const mapped = state.riderLocation ?? location;
-    $("#rider-marker").style.left = `${55 + state.tripProgress * 28}%`;
-    $("#rider-marker").style.top = `${48 - state.tripProgress * 22}%`;
-    $("#rider-marker .rider-label").innerHTML = `${escapeHtml(snapshot.rider.name.toUpperCase())} <b>${snapshot.order.status === "PICKED_UP" ? "ON ROUTE" : "ONLINE"}</b>`;
+  const primary = state.orders.find((order) => order.id === state.order.id);
+  if (primary) {
+    primary.status = snapshot.order.status;
+    primary.total = Number(snapshot.order.total ?? primary.total);
+    primary.eta_minutes = snapshot.eta_minutes;
+    if (snapshot.order.delivery) primary.delivery = snapshot.order.delivery;
+    if (snapshot.order.restaurant) state.restaurantLocation = snapshot.order.restaurant;
   }
-  setJourney(snapshot.order.status);
-  const button = $("#advance-order");
-  button.disabled = !state.rider || ["DELIVERED", "CANCELLED"].includes(snapshot.order.status);
-  button.textContent = snapshot.order.status === "PICKED_UP" ? "Confirm delivery ↗" : snapshot.order.status === "DELIVERED" ? "Delivered ✓" : "Confirm pickup ↗";
-  if (snapshot.order.status === "PICKED_UP") state.phase = "PICKED_UP";
-  $("#queue-count").textContent = ["DELIVERED", "CANCELLED"].includes(snapshot.order.status) ? "0" : "1";
-  if (snapshot.rider) {
-    $("#queue-body").innerHTML = `<div class="offer-row"><span class="offer-id">ORD-${id.slice(0, 8).toUpperCase()}</span><span class="offer-state">${snapshot.order.status === "DELIVERED" ? "COMPLETE" : snapshot.order.status === "PICKED_UP" ? "ON ROUTE" : "RIDER MATCHED"}</span><span class="offer-meta">${escapeHtml(snapshot.rider.name)} · capacity reserved atomically</span><span class="offer-bonus">${snapshot.eta_minutes === null ? "ETA waiting" : `${snapshot.eta_minutes} min ETA`}</span></div>`;
-  }
+  if (snapshot.rider?.location) state.riderLocation = snapshot.rider.location;
+  if (snapshot.rider) state.rider = { id: snapshot.rider.id, name: snapshot.rider.name };
+  renderRoute(snapshot);
+  $("#map-feed").textContent = "Updated " + new Date(snapshot.rider?.location?.updated_at || snapshot.order.updated_at || Date.now()).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
 }
-
-function escapeHtml(value) { return String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]); }
 
 function connectTracking() {
   if (!state.order || !state.customer) return;
   if (state.trackingController) state.trackingController.abort();
   const controller = new AbortController();
   state.trackingController = controller;
+  $("#map-feed").textContent = "Connecting to SSE…";
   (async () => {
     try {
-      const response = await fetch(`/api/orders/${state.order.id}/track`, { headers: { Authorization: `Bearer ${state.customer.token}` }, signal: controller.signal });
-      if (!response.ok || !response.body) throw new Error(`Tracking stream returned ${response.status}`);
-      $("#stream-value").innerHTML = `LIVE<small> SSE</small>`;
+      const response = await fetch("/api/orders/" + state.order.id + "/track", {
+        headers: state.customer.token ? { Authorization: "Bearer " + state.customer.token } : {},
+        signal: controller.signal,
+        cache: "no-store"
+      });
+      if (!response.ok || !response.body) throw new Error("Tracking stream returned " + response.status);
+      $("#map-feed").textContent = "SSE connected · waiting for location";
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
       while (!controller.signal.aborted) {
-        const next = await reader.read();
-        if (next.done) break;
-        buffer += decoder.decode(next.value, { stream: true });
-        let separator;
-        while ((separator = buffer.indexOf("\n\n")) >= 0) {
-          const frame = buffer.slice(0, separator);
-          buffer = buffer.slice(separator + 2);
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        buffer += decoder.decode(chunk.value, { stream: true });
+        let boundary;
+        while ((boundary = buffer.indexOf("\n\n")) >= 0) {
+          const frame = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
           if (!frame.includes("event: tracking")) continue;
           const data = frame.split("\n").filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\n");
           if (!data) continue;
-          renderSnapshot(JSON.parse(data));
+          updateFromSnapshot(JSON.parse(data));
         }
       }
     } catch (error) {
       if (!controller.signal.aborted) {
-        $("#stream-value").innerHTML = `OFFLINE<small> SSE</small>`;
-        toast(error.message || "Tracking stream disconnected.", true);
+        $("#map-feed").textContent = "Tracking stream offline";
+        logEvent("Tracking disconnected", error.message || "The rider stream stopped.");
       }
     }
   })();
 }
 
-async function runDemo() {
+async function runDispatchDemo() {
+  if (!state.isHealthy || state.isRunning) return;
   resetTracking();
-  busy(true, "Bringing the city online", "Creating riders, a kitchen and a hungry customer.", 10);
+  state.isRunning = true;
+  state.actors = null;
+  state.orders = [];
+  state.routeOrderIds = [];
+  state.order = null;
+  state.rider = null;
+  state.restaurant = null;
+  state.customer = null;
+  state.secondaryCustomer = null;
+  state.offer = null;
+  state.phase = "idle";
+  state.tripProgress = 0;
+  state.riderLocation = null;
+  state.restaurantLocation = MAP_CENTER;
+  state.mapTileKey = "";
+  clearActivity();
+  $("#route-empty").hidden = false;
+  $("#route-content").hidden = true;
+  $("#support-answer").textContent = "Waiting for an active order.";
+  $("#tool-readout").hidden = true;
+  updateControls();
+  renderRoute(null);
+
   try {
-    const center = { lat: 12.9716, lng: 77.5946 };
-    state.actors = await api("/api/eval/actors", { method: "POST", body: { riders: 7, restaurants: 1, customers: 1, near: center, rider_capacity: 2 } });
-    $("#rider-count").innerHTML = `${state.actors.riders.length}<small> online</small>`;
+    setRunStatus("Creating evaluation riders, kitchen and customers…");
+    state.actors = await api("/api/eval/actors", {
+      method: "POST",
+      body: { riders: 7, restaurants: 1, customers: 2, near: MAP_CENTER, rider_capacity: 2 }
+    });
     state.restaurant = state.actors.restaurants[0];
     state.customer = state.actors.customers[0];
-    busy(true, "Order is in", "Signing the mock provider event and checking its amount.", 27);
-    state.order = await api("/api/orders", {
-      method: "POST", token: state.customer.token,
-      headers: { "Idempotency-Key": `live-${crypto.randomUUID()}` },
-      body: { restaurant_id: state.restaurant.id, items: [{ name: "Basil paneer bowl", quantity: 1, unit_price: 349 }], total: 349, delivery: { lat: center.lat + 0.018, lng: center.lng + 0.014 }, notes: "Leave at the door" }
-    });
-    await api("/api/eval/payments/succeed", { method: "POST", token: state.customer.token, body: { order_id: state.order.id } });
-    busy(true, "Kitchen has it", "Payment verified. Moving through the legal order states.", 46);
-    await api(`/api/orders/${state.order.id}/status`, { method: "POST", token: state.restaurant.token, body: { status: "ACCEPTED" } });
-    await api(`/api/orders/${state.order.id}/status`, { method: "POST", token: state.restaurant.token, body: { status: "READY" } });
-    busy(true, "Finding the closest rider", "The queue worker is checking live location and capacity.", 65);
-    let selectedOffer;
-    for (let attempt = 0; attempt < 12 && !selectedOffer; attempt++) {
+    state.secondaryCustomer = state.actors.customers[1];
+    logEvent("Actors ready", "7 riders, one kitchen, two customers");
+
+    setRunStatus("Creating two orders and clearing payment…");
+    const first = await createOrder(state.customer, state.restaurant, "Basil paneer bowl", 349, { lat: 12.9896, lng: 77.6086 }, "one");
+    const second = await createOrder(state.secondaryCustomer, state.restaurant, "Tomato paneer bowl", 329, { lat: 12.9906, lng: 77.6088 }, "two");
+    state.order = first;
+    await Promise.all([
+      api("/api/eval/payments/succeed", { method: "POST", token: state.customer.token, body: { order_id: first.id } }),
+      api("/api/eval/payments/succeed", { method: "POST", token: state.secondaryCustomer.token, body: { order_id: second.id } })
+    ]);
+    first.status = "PLACED";
+    second.status = "PLACED";
+    logEvent("Payment verified", "Both orders moved to PLACED");
+
+    setRunStatus("Kitchen accepts and marks both orders ready…");
+    for (const order of [first, second]) await setOrderStatus(order, state.restaurant.token, "ACCEPTED");
+    await setOrderStatus(first, state.restaurant.token, "READY");
+    await setOrderStatus(second, state.restaurant.token, "READY");
+    logEvent("Orders ready", "Dispatch is searching nearby online riders");
+
+    setRunStatus("Waiting for a route offer…");
+    let selectedOffer = null;
+    let selectedRider = null;
+    for (let attempt = 0; attempt < 20 && !selectedOffer; attempt++) {
       for (const rider of state.actors.riders) {
-        const response = await api(`/api/riders/${rider.id}/offers`, { token: rider.token });
-        if (response.offers.length) { state.rider = rider; selectedOffer = response.offers[0]; break; }
+        const response = await api("/api/riders/" + rider.id + "/offers", { token: rider.token });
+        const match = (response.offers || []).find((offer) => (offer.order_ids || [offer.order_id]).includes(first.id));
+        if (match) {
+          selectedOffer = match;
+          selectedRider = rider;
+          break;
+        }
       }
-      if (!selectedOffer) await delay(350);
+      if (!selectedOffer) await new Promise((resolve) => setTimeout(resolve, 400));
     }
-    if (!selectedOffer) throw new Error("No rider offer appeared. Check the dispatch worker and Redis GEO service.");
-    busy(true, "Rider accepted", `Offer had ${Math.round(selectedOffer.distance_m)} metres to pickup.`, 84);
-    await api(`/api/riders/${state.rider.id}/offers/${selectedOffer.offer_id}/accept`, { method: "POST", token: state.rider.token });
-    state.riderLocation = { lat: center.lat, lng: center.lng };
-    state.tripProgress = 0;
-    renderSnapshot({ order: { id: state.order.id, status: "READY", total: state.order.total, currency: "INR", updated_at: new Date().toISOString() }, rider: { id: state.rider.id, name: `Eval Rider ${state.actors.riders.indexOf(state.rider) + 1}`, location: { ...state.riderLocation, updated_at: new Date().toISOString() } }, eta_minutes: 8 });
+    if (!selectedOffer) throw new Error("No route offer appeared. Check the API, database, Redis and dispatch worker.");
+
+    state.rider = selectedRider;
+    state.offer = selectedOffer;
+    state.routeOrderIds = selectedOffer.order_ids || [first.id];
+    const acceptance = await api("/api/riders/" + state.rider.id + "/offers/" + selectedOffer.offer_id + "/accept", {
+      method: "POST",
+      token: state.rider.token
+    });
+    if (!acceptance.accepted) throw new Error("The rider did not accept the route offer.");
+    for (const orderId of state.routeOrderIds) {
+      const order = state.orders.find((item) => item.id === orderId);
+      if (order) order.status = "READY";
+    }
+    state.phase = "READY";
+    state.riderLocation = state.restaurantLocation;
+    renderRoute({ order: { id: first.id, status: "READY" }, eta_minutes: 8 });
     connectTracking();
-    state.pingTimer = setInterval(async () => {
-      if (state.phase !== "PICKED_UP") return;
-      state.tripProgress = Math.min(0.82, state.tripProgress + 0.045);
-      const target = { lat: center.lat + 0.018, lng: center.lng + 0.014 };
-      state.riderLocation = { lat: center.lat + (target.lat - center.lat) * state.tripProgress, lng: center.lng + (target.lng - center.lng) * state.tripProgress };
-      try {
-        await api(`/api/riders/${state.rider.id}/location`, { method: "POST", token: state.rider.token, body: state.riderLocation });
-      } catch (error) { toast(error.message, true); }
-      $("#rider-marker").style.left = `${55 + state.tripProgress * 28}%`;
-      $("#rider-marker").style.top = `${48 - state.tripProgress * 22}%`;
-    }, 5000);
-    busy(false);
-    toast(`Matched in the background · ${selectedOffer.distance_m} m to pickup`);
+    logEvent("Route assigned", state.routeOrderIds.length + " order(s) assigned to " + state.rider.name);
+    setRunStatus("Route assigned. Confirm pickup to start live rider movement.");
   } catch (error) {
-    busy(false);
-    toast(error.message, true);
+    setRunStatus(error.message || "Dispatch demo could not finish.", true);
+    logEvent("Dispatch stopped", error.message || "Unknown error");
+  } finally {
+    state.isRunning = false;
+    updateControls();
   }
+}
+
+function routePointAt(progress) {
+  const points = [state.restaurantLocation, ...routeOrders().map((order) => order.delivery).filter(Boolean)];
+  if (points.length < 2) return state.restaurantLocation;
+  const scaled = Math.min(1, Math.max(0, progress)) * (points.length - 1);
+  const segment = Math.min(points.length - 2, Math.floor(scaled));
+  const local = scaled - segment;
+  const start = points[segment];
+  const end = points[segment + 1];
+  return { lat: start.lat + (end.lat - start.lat) * local, lng: start.lng + (end.lng - start.lng) * local };
+}
+
+function startLocationPings() {
+  if (state.pingTimer) clearInterval(state.pingTimer);
+  state.tripProgress = 0;
+  state.pingTimer = setInterval(async () => {
+    if (state.phase !== "PICKED_UP" || !state.rider) return;
+    state.tripProgress = Math.min(1, state.tripProgress + 0.12);
+    state.riderLocation = routePointAt(state.tripProgress);
+    renderMap();
+    try {
+      await api("/api/riders/" + state.rider.id + "/location", {
+        method: "POST",
+        token: state.rider.token,
+        body: { ...state.riderLocation, speed_kmh: 22 }
+      });
+      logEvent("Rider ping", "Location saved · " + Number(state.riderLocation.lat).toFixed(4) + ", " + Number(state.riderLocation.lng).toFixed(4));
+    } catch (error) {
+      logEvent("Location update failed", error.message || "Rider ping failed");
+    }
+  }, 5000);
 }
 
 async function advanceOrder() {
-  if (!state.order || !state.rider) return;
+  if (!state.order || !state.rider || state.isRunning) return;
+  state.isRunning = true;
+  updateControls();
   try {
-    if (state.phase !== "PICKED_UP") {
-      await api(`/api/orders/${state.order.id}/status`, { method: "POST", token: state.rider.token, body: { status: "PICKED_UP" } });
-      state.phase = "PICKED_UP";
-      toast("Pickup confirmed. Rider location now drives the ETA.");
+    const nextStatus = state.phase === "PICKED_UP" ? "DELIVERED" : "PICKED_UP";
+    const orders = routeOrders();
+    await Promise.all(orders.map((order) => setOrderStatus(order, state.rider.token, nextStatus)));
+    state.phase = nextStatus;
+    if (nextStatus === "PICKED_UP") {
+      state.riderLocation = state.restaurantLocation;
+      startLocationPings();
+      logEvent("Pickup confirmed", orders.length + " orders are now moving");
+      setRunStatus("Rider is moving. The map and ETA refresh from five-second pings.");
     } else {
-      await api(`/api/orders/${state.order.id}/status`, { method: "POST", token: state.rider.token, body: { status: "DELIVERED" } });
-      state.phase = "DELIVERED";
       if (state.pingTimer) clearInterval(state.pingTimer);
-      toast("Delivered. Capacity is released for the next order.");
+      state.pingTimer = null;
+      state.tripProgress = 1;
+      state.riderLocation = routeOrders().at(-1)?.delivery || state.riderLocation;
+      logEvent("Delivery complete", "Rider capacity released for the next dispatch");
+      setRunStatus("Delivery complete. Run the dispatch demo again to test another route.");
     }
-  } catch (error) { toast(error.message, true); }
-}
-
-async function askCopilot(question) {
-  if (!state.order || !state.customer) return toast("Run the live sandbox to give support a real order.", true);
-  $("#copilot-answer").innerHTML = `<span class="answer-line"></span><span>Checking order state and dispatch events…</span>`;
-  try {
-    const response = await api("/api/support/ask", { method: "POST", token: state.customer.token, body: { question, order_id: state.order.id } });
-    $("#copilot-answer").innerHTML = `<span class="answer-line"></span><span>${escapeHtml(response.answer)}</span>`;
-    $("#tool-readout").hidden = false;
-    $("#tool-readout").textContent = `TOOLS RUN · ${response.tools_called.join(" → ")} · ${response.status}`;
+    renderRoute({ order: { id: state.order.id, status: nextStatus }, eta_minutes: nextStatus === "DELIVERED" ? null : 5 });
   } catch (error) {
-    $("#copilot-answer").innerHTML = `<span class="answer-line"></span><span>${escapeHtml(error.message)}</span>`;
+    setRunStatus(error.message || "Could not update the route.", true);
+  } finally {
+    state.isRunning = false;
+    updateControls();
   }
 }
 
-$("#run-demo").addEventListener("click", runDemo);
+async function askSupport(question) {
+  if (!state.order || !state.customer || state.supportBusy || !question.trim()) return;
+  state.supportBusy = true;
+  updateControls();
+  $("#support-answer").textContent = "Checking order and dispatch records…";
+  $("#tool-readout").hidden = true;
+  try {
+    const result = await api("/api/support/ask", {
+      method: "POST",
+      token: state.customer.token,
+      body: { question: question.trim(), order_id: state.order.id }
+    });
+    $("#support-answer").textContent = result.answer || "The support service returned no answer.";
+    const toolNames = {
+      get_order_tracking: "Order tracking",
+      lookup_store_policy: "Store policy",
+      classify_dispatch_delay: "Delay classification",
+      get_order_details: "Order items",
+      escalate_to_human: "Human handoff"
+    };
+    const tools = (result.tools_called || []).map((tool) => toolNames[tool] || tool);
+    $("#tool-readout").textContent = "Tools: " + (tools.length ? tools.join(" → ") : "none") +
+      (result.handoff_id ? " · Open case " + result.handoff_id.slice(0, 8).toUpperCase() : "");
+    $("#tool-readout").hidden = false;
+  } catch (error) {
+    $("#support-answer").textContent = error.message || "Support is unavailable.";
+  } finally {
+    state.supportBusy = false;
+    updateControls();
+  }
+}
+
+async function checkHealth() {
+  const status = $("#api-status");
+  try {
+    const result = await api("/health");
+    state.isHealthy = result.status === "ok";
+    state.demoMode = result.mode === "local-demo";
+    status.classList.toggle("ready", state.isHealthy);
+    status.classList.toggle("error", !state.isHealthy);
+    $("#api-status-label").textContent = state.isHealthy ? (state.demoMode ? "Local API connected" : "API connected") : "API unavailable";
+    $("#docs-link").hidden = state.demoMode;
+    document.querySelector(".docs-inline").hidden = state.demoMode;
+    $("#run-demo").disabled = !state.isHealthy;
+    setRunStatus(state.demoMode ? "Local evaluation mode · no database or secrets required." : "Ready to create disposable evaluation actors.");
+    renderMap();
+  } catch {
+    state.isHealthy = false;
+    status.classList.add("error");
+    $("#api-status-label").textContent = "API unavailable";
+    $("#run-demo").disabled = true;
+    setRunStatus("Start the API to run the dispatch demo.", true);
+  }
+  updateControls();
+}
+
+$("#run-demo").addEventListener("click", runDispatchDemo);
 $("#advance-order").addEventListener("click", advanceOrder);
-document.querySelectorAll("[data-question]").forEach((button) => button.addEventListener("click", () => askCopilot(button.dataset.question)));
-$("#copilot-form").addEventListener("submit", (event) => {
+$("#support-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  const input = $("#copilot-input");
+  const input = $("#support-input");
   const question = input.value.trim();
   if (!question) return;
   input.value = "";
-  askCopilot(question);
+  askSupport(question);
 });
-$("#center-map").addEventListener("click", () => toast("Centered on the active delivery route."));
-document.querySelectorAll(".nav-item").forEach((item) => item.addEventListener("click", () => {
-  document.querySelectorAll(".nav-item").forEach((link) => link.classList.remove("active"));
-  item.classList.add("active");
-}));
+document.querySelectorAll("[data-question]").forEach((button) => {
+  button.addEventListener("click", () => askSupport(button.dataset.question));
+});
+$("#clear-activity").addEventListener("click", clearActivity);
+window.addEventListener("resize", () => {
+  state.mapTileKey = "";
+  renderMap();
+});
+
+checkHealth();
+

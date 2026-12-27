@@ -67,6 +67,7 @@ test("100 riders can process 300 READY orders without duplicate order or rider a
   assert.equal(customers.length, 300);
 
   const orderIds: string[] = [];
+  const customerByOrder = new Map<string, { token: string }>();
   await mapLimit(customers, 30, async (customer, i) => {
     const created = await call("/api/orders", {
       method: "POST", token: customers[i]!.token, headers: { "Idempotency-Key": `load-${crypto.randomUUID()}` },
@@ -75,6 +76,7 @@ test("100 riders can process 300 READY orders without duplicate order or rider a
     assert.equal(created.status, 201);
     const orderId = created.payload.id as string;
     orderIds[i] = orderId;
+    customerByOrder.set(orderId, customer);
     assert.equal((await call("/api/eval/payments/succeed", { method: "POST", token: customer.token, body: { order_id: orderId } })).status, 200);
     assert.equal((await call(`/api/orders/${orderId}/status`, { method: "POST", token: restaurants[i % 10]!.token, body: { status: "ACCEPTED" } })).status, 200);
   });
@@ -82,26 +84,45 @@ test("100 riders can process 300 READY orders without duplicate order or rider a
     assert.equal((await call(`/api/orders/${orderId}/status`, { method: "POST", token: restaurants[i % 10]!.token, body: { status: "READY" } })).status, 200);
   });
 
-  await new Promise((resolve) => setTimeout(resolve, 1500));
-  const acceptedByRider = new Map<string, number>();
-  const acceptedOrders = new Set<string>();
-  await mapLimit(riders, 25, async (rider) => {
-    const offers = await call(`/api/riders/${rider.id}/offers`, { token: rider.token });
-    assert.equal(offers.status, 200);
-    const pending = offers.payload.offers as Array<{ offer_id: string; order_id: string }>;
-    let count = 0;
-    for (const offer of pending.slice(0, rider.capacity)) {
-      const accepted = await call(`/api/riders/${rider.id}/offers/${offer.offer_id}/accept`, { method: "POST", token: rider.token });
-      if (accepted.status === 200) {
-        assert.ok(!acceptedOrders.has(offer.order_id), `order ${offer.order_id} was assigned twice`);
-        acceptedOrders.add(offer.order_id);
-        count++;
+  const acceptedByRider = new Map<string, number>(riders.map((rider) => [rider.id, 0]));
+  const acceptedAssignments = new Map<string, string>();
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline && acceptedAssignments.size < riders.reduce((sum, rider) => sum + rider.capacity, 0)) {
+    let acceptedThisRound = 0;
+    await mapLimit(riders, 25, async (rider) => {
+      const offers = await call(`/api/riders/${rider.id}/offers`, { token: rider.token });
+      assert.equal(offers.status, 200);
+      const pending = offers.payload.offers as Array<{ offer_id: string; order_id: string; order_ids?: string[] }>;
+      let currentLoad = acceptedByRider.get(rider.id) ?? 0;
+      for (const offer of pending) {
+        const routeOrderIds = offer.order_ids ?? [offer.order_id];
+        if (currentLoad + routeOrderIds.length > rider.capacity) continue;
+        const accepted = await call(`/api/riders/${rider.id}/offers/${offer.offer_id}/accept`, { method: "POST", token: rider.token });
+        if (accepted.status !== 200 || accepted.payload.accepted !== true) continue;
+        const acceptedOrderIds = (accepted.payload.order_ids as string[] | undefined)?.length
+          ? accepted.payload.order_ids as string[]
+          : routeOrderIds;
+        for (const orderId of acceptedOrderIds) {
+          assert.ok(orderIds.includes(orderId), `offer included an order outside this load run: ${orderId}`);
+          assert.ok(!acceptedAssignments.has(orderId), `order ${orderId} was assigned twice`);
+          acceptedAssignments.set(orderId, rider.id);
+          acceptedThisRound++;
+        }
+        currentLoad += acceptedOrderIds.length;
+        acceptedByRider.set(rider.id, currentLoad);
       }
-    }
-    acceptedByRider.set(rider.id, count);
-  });
+    });
+    if (acceptedThisRound === 0) await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  assert.ok(acceptedAssignments.size > 0, "the dispatch worker did not produce an accept-ready offer within 30 seconds");
   for (const [riderId, count] of acceptedByRider) {
     const rider = riders.find((candidate) => candidate.id === riderId)!;
     assert.ok(count <= rider.capacity, `rider ${riderId} exceeded capacity`);
   }
+  await mapLimit(orderIds, 30, async (orderId) => {
+    const customer = customerByOrder.get(orderId)!;
+    const status = await call(`/api/orders/${orderId}/status`, { token: customer.token });
+    const apiRiderId = status.payload.assigned_rider_id as string | null;
+    assert.equal(apiRiderId ?? null, acceptedAssignments.get(orderId) ?? null, `order ${orderId} assignment did not match the API record`);
+  });
 });
