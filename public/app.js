@@ -225,7 +225,11 @@ function svgElement(name, attrs = {}) {
 }
 
 function worldPixel(point) {
-  const scale = TILE_SIZE * 2 ** MAP_ZOOM;
+  return worldPixelZoom(point, MAP_ZOOM);
+}
+
+function worldPixelZoom(point, zoom) {
+  const scale = TILE_SIZE * 2 ** zoom;
   const lat = Math.max(-85, Math.min(85, Number(point.lat)));
   const sin = Math.sin(lat * Math.PI / 180);
   return {
@@ -637,7 +641,337 @@ $("#clear-activity").addEventListener("click", clearActivity);
 window.addEventListener("resize", () => {
   state.mapTileKey = "";
   renderMap();
+  simulation.tileKey = "";
+  simulation.tileGeneration++;
+  fitSimulationMap();
+  renderSimulation();
 });
+
+const simulation = { timer: null, tick: 0, riders: [], orders: [], duplicates: 0, capacityViolations: 0, started: false, stoppedByUser: false, completionReason: null, tileKey: "", tileZoom: 15, tileStatus: "loading", tileTimeout: null, tileGeneration: 0, center: { lat: 12.9716, lng: 77.5946 }, bounds: null };
+
+function haversineKm(a, b) {
+  const rad = (value) => value * Math.PI / 180;
+  const dLat = rad(b.lat - a.lat);
+  const dLng = rad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
+
+function loadSimulationMapTiles(center) {
+  const map = $("#simulation-map");
+  if (!map) return;
+  const width = map.clientWidth;
+  const height = map.clientHeight;
+  const key = `${center.lat.toFixed(5)}:${center.lng.toFixed(5)}:${simulation.tileZoom}:${width}x${height}`;
+  if (key === simulation.tileKey || width < 20 || height < 20) return;
+  const generation = ++simulation.tileGeneration;
+  simulation.tileKey = key;
+  const tileLayer = map.querySelector(".simulation-map-tiles");
+  if (!tileLayer) return;
+  tileLayer.replaceChildren();
+  tileLayer.classList.remove("tiles-ready");
+  map.classList.remove("tiles-loaded");
+  simulation.tileStatus = "loading";
+  map.dataset.tileStatus = "loading";
+  const fallbackLabel = map.querySelector(".simulation-fallback-label");
+  if (fallbackLabel) fallbackLabel.textContent = "Modeled schematic · loading real map tiles";
+  const centerPixel = worldPixelZoom(center, simulation.tileZoom);
+  const leftPixel = centerPixel.x - width / 2;
+  const topPixel = centerPixel.y - height / 2;
+  const firstX = Math.floor(leftPixel / TILE_SIZE);
+  const firstY = Math.floor(topPixel / TILE_SIZE);
+  const columns = Math.ceil(width / TILE_SIZE) + 1;
+  const rows = Math.ceil(height / TILE_SIZE) + 1;
+  const worldTiles = 2 ** simulation.tileZoom;
+  let pending = 0;
+  let failed = false;
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      const rawX = firstX + column;
+      const tileX = ((rawX % worldTiles) + worldTiles) % worldTiles;
+      const tileY = firstY + row;
+      if (tileY < 0 || tileY >= worldTiles) continue;
+      pending++;
+      const image = document.createElement("img");
+      image.alt = "";
+      image.draggable = false;
+      image.decoding = "async";
+      image.style.left = `${rawX * TILE_SIZE - leftPixel}px`;
+      image.style.top = `${tileY * TILE_SIZE - topPixel}px`;
+      image.addEventListener("load", () => {
+        if (generation !== simulation.tileGeneration || key !== simulation.tileKey) return;
+        pending--;
+        if (pending === 0 && !failed) {
+          tileLayer.classList.add("tiles-ready");
+          simulation.tileStatus = "ready";
+          map.dataset.tileStatus = "ready";
+            if (fallbackLabel) fallbackLabel.textContent = "Real map tiles · modeled positions";
+            map.classList.add("tiles-loaded");
+          renderSimulation();
+        }
+      }, { once: true });
+      image.addEventListener("error", () => {
+        if (generation !== simulation.tileGeneration || key !== simulation.tileKey) return;
+        failed = true;
+        pending--;
+        tileLayer.classList.remove("tiles-ready");
+        simulation.tileStatus = "fallback";
+        map.dataset.tileStatus = "fallback";
+        map.classList.remove("tiles-loaded");
+        if (fallbackLabel) fallbackLabel.textContent = "Modeled schematic fallback · map tiles unavailable";
+        image.remove();
+        renderSimulation();
+      }, { once: true });
+      tileLayer.append(image);
+      image.src = `https://tile.openstreetmap.org/${simulation.tileZoom}/${tileX}/${tileY}.png`;
+    }
+  }
+  if (simulation.tileTimeout) clearTimeout(simulation.tileTimeout);
+  simulation.tileTimeout = setTimeout(() => {
+    if (generation !== simulation.tileGeneration || key !== simulation.tileKey) return;
+    if (simulation.tileStatus !== "ready") {
+      simulation.tileGeneration++;
+      simulation.tileStatus = "fallback";
+      map.dataset.tileStatus = "fallback";
+      tileLayer.classList.remove("tiles-ready");
+      tileLayer.replaceChildren();
+      map.classList.remove("tiles-loaded");
+      if (fallbackLabel) fallbackLabel.textContent = "Modeled schematic fallback · map tiles unavailable";
+      renderSimulation();
+    }
+  }, 8000);
+}
+
+function projectSimulationPoint(point, center) {
+  const map = $("#simulation-map");
+  if (simulation.tileStatus !== "ready") {
+    const bounds = simulation.bounds;
+    if (!bounds) return { x: map.clientWidth / 2, y: map.clientHeight / 2 };
+    const padding = 34;
+    const usableWidth = Math.max(1, map.clientWidth - padding * 2);
+    const usableHeight = Math.max(1, map.clientHeight - padding * 2);
+    const latSpan = Math.max(0.0001, bounds.maxLat - bounds.minLat);
+    const lngSpan = Math.max(0.0001, bounds.maxLng - bounds.minLng);
+    return {
+      x: padding + (Number(point.lng) - bounds.minLng) / lngSpan * usableWidth,
+      y: map.clientHeight - padding - (Number(point.lat) - bounds.minLat) / latSpan * usableHeight
+    };
+  }
+  const width = map.clientWidth;
+  const height = map.clientHeight;
+  const centerPixel = worldPixelZoom(center, simulation.tileZoom);
+  const pointPixel = worldPixelZoom(point, simulation.tileZoom);
+  return {
+    x: width / 2 + pointPixel.x - centerPixel.x,
+    y: height / 2 + pointPixel.y - centerPixel.y
+  };
+}
+
+function createClientSimulation(orderCount) {
+  const center = { lat: 12.9716, lng: 77.5946 };
+  simulation.riders = Array.from({ length: 100 }, (_, id) => ({
+    id: id + 1,
+    capacity: 2,
+    active: [],
+    peak: 0,
+    lat: center.lat + ((id % 10) - 4.5) * 0.0007,
+    lng: center.lng + (Math.floor(id / 10) - 4.5) * 0.0007
+  }));
+  simulation.orders = Array.from({ length: orderCount }, (_, id) => ({
+    id: id + 1,
+    assigned: null,
+    writes: 0,
+    deliveredTick: null,
+    readyTick: 4,
+    delivery: {
+      lat: center.lat + ((id % 20) - 9.5) * 0.00065,
+      lng: center.lng + (Math.floor(id / 20) - 7.5) * 0.00065
+    }
+  }));
+  const modeledPoints = [...simulation.riders, ...simulation.orders.map((order) => ({ lat: order.delivery.lat, lng: order.delivery.lng }))];
+  simulation.bounds = {
+    minLat: Math.min(...modeledPoints.map((point) => point.lat)),
+    maxLat: Math.max(...modeledPoints.map((point) => point.lat)),
+    minLng: Math.min(...modeledPoints.map((point) => point.lng)),
+    maxLng: Math.max(...modeledPoints.map((point) => point.lng))
+  };
+  fitSimulationMap();
+  simulation.tick = 0;
+  simulation.duplicates = 0;
+  simulation.capacityViolations = 0;
+  renderSimulation();
+  requestAnimationFrame(() => {
+    fitSimulationMap();
+    renderSimulation();
+  });
+}
+
+function fitSimulationMap() {
+  const map = $("#simulation-map");
+  if (!map || !simulation.bounds) return;
+  const bounds = simulation.bounds;
+  const center = {
+    lat: (bounds.minLat + bounds.maxLat) / 2,
+    lng: (bounds.minLng + bounds.maxLng) / 2
+  };
+  const top = worldPixelZoom({ lat: bounds.maxLat, lng: center.lng }, 18);
+  const bottom = worldPixelZoom({ lat: bounds.minLat, lng: center.lng }, 18);
+  const left = worldPixelZoom({ lat: center.lat, lng: bounds.minLng }, 18);
+  const right = worldPixelZoom({ lat: center.lat, lng: bounds.maxLng }, 18);
+  const spanX = Math.abs(right.x - left.x);
+  const spanY = Math.abs(bottom.y - top.y);
+  const widthFit = map.clientWidth ? Math.log2((map.clientWidth * 0.78) / Math.max(1, spanX)) + 18 : 15;
+  const heightFit = map.clientHeight ? Math.log2((map.clientHeight * 0.78) / Math.max(1, spanY)) + 18 : 15;
+  simulation.tileZoom = Math.max(12, Math.min(19, Math.floor(Math.min(widthFit, heightFit))));
+  simulation.center = center;
+  simulation.tileKey = "";
+}
+
+function stepClientSimulation() {
+  const tick = simulation.tick++;
+  const center = simulation.center;
+  for (const rider of simulation.riders) {
+    rider.active = rider.active.filter((trip) => {
+      if (trip.finishTick <= tick) {
+        trip.order.deliveredTick = tick;
+        return false;
+      }
+      const progress = Math.min(1, (tick - trip.startTick) / (trip.finishTick - trip.startTick));
+      rider.lat = center.lat + (trip.order.delivery.lat - center.lat) * progress;
+      rider.lng = center.lng + (trip.order.delivery.lng - center.lng) * progress;
+      return true;
+    });
+  }
+
+  for (const order of simulation.orders) {
+    if (order.readyTick > tick || order.assigned || order.deliveredTick !== null) continue;
+    const candidates = simulation.riders
+      .filter((rider) => rider.active.length < rider.capacity)
+      .map((rider) => ({ rider, distance: haversineKm(rider, order.delivery) }))
+      .sort((a, b) => a.distance - b.distance);
+    const selected = candidates[0]?.rider;
+    if (!selected) continue;
+    order.assigned = selected.id;
+    order.writes++;
+    if (order.writes > 1) simulation.duplicates++;
+    const trip = { order, startTick: tick, finishTick: tick + 4 + ((order.id + selected.id) % 4) };
+    selected.active.push(trip);
+    selected.peak = Math.max(selected.peak, selected.active.length);
+    if (selected.active.length > selected.capacity) simulation.capacityViolations++;
+  }
+  renderSimulation();
+  if (simulation.orders.every((order) => order.deliveredTick !== null)) {
+    stopClientSimulation("complete");
+  } else if (tick >= 24) {
+    stopClientSimulation("timeout");
+  }
+}
+
+function renderSimulation() {
+  const map = $("#simulation-map");
+  const assigned = simulation.orders.filter((order) => order.assigned).length;
+  const delivered = simulation.orders.filter((order) => order.deliveredTick !== null).length;
+  const duplicateCount = simulation.orders.filter((order) => order.writes > 1).length;
+  const ready = simulation.orders.filter((order) => !order.assigned && order.deliveredTick === null).length;
+  const active = assigned - delivered;
+  $("#simulation-time").textContent = `${Math.min(120, simulation.tick * 5)} / 120s`;
+  $("#simulation-assigned").textContent = assigned;
+  $("#simulation-delivered").textContent = delivered;
+  $("#simulation-duplicates").textContent = duplicateCount;
+  $("#simulation-capacity").textContent = simulation.capacityViolations;
+  $("#simulation-ready-count").textContent = ready;
+  $("#simulation-active-count").textContent = active;
+  $("#simulation-delivered-count").textContent = delivered;
+  const center = simulation.center;
+  loadSimulationMapTiles(center);
+  const existingDots = map.querySelectorAll(".simulation-rider, .simulation-order");
+  existingDots.forEach((dot) => dot.remove());
+  for (const rider of simulation.riders) {
+    const dot = document.createElement("span");
+    dot.className = "simulation-rider " + (rider.active.length >= rider.capacity ? "capacity" : "available");
+    const projected = projectSimulationPoint(rider, center);
+    dot.style.left = `${projected.x}px`;
+    dot.style.top = `${projected.y}px`;
+    dot.title = `Rider ${rider.id} · load ${rider.active.length}/${rider.capacity}`;
+    dot.setAttribute("aria-label", `Rider ${rider.id}, load ${rider.active.length} of ${rider.capacity}`);
+    map.append(dot);
+  }
+  const orderSample = simulation.orders.slice(0, 90);
+  for (const order of orderSample) {
+    const dot = document.createElement("span");
+    dot.className = "simulation-order " + (order.deliveredTick !== null ? "delivered" : order.assigned ? "assigned" : "ready");
+    const projected = projectSimulationPoint(order.delivery, center);
+    dot.style.left = `${projected.x}px`;
+    dot.style.top = `${projected.y}px`;
+    dot.title = `Order ${order.id} · ${order.deliveredTick !== null ? "delivered" : order.assigned ? "assigned/in transit" : "ready"}`;
+    dot.setAttribute("aria-label", dot.title);
+    map.append(dot);
+  }
+  const mapCaption = $("#simulation-map-caption");
+  if (mapCaption) mapCaption.textContent =
+    `Modeled positions are shown. Up to ${orderSample.length} of ${simulation.orders.length} order markers may be displayed; 100 rider markers may overlap or share locations.`;
+  const complete = simulation.orders.every((order) => order.deliveredTick !== null);
+  if (simulation.timer || (simulation.started && !simulation.stoppedByUser && !simulation.completionReason && !complete)) {
+    $("#simulation-status").textContent = "Running model";
+  } else if (complete || simulation.completionReason) {
+    $("#simulation-status").textContent = simulation.completionReason === "timeout" ? "120s timeout" : "Model complete";
+  }
+  let stageTitle = "Waiting to start";
+  let stageDetail = "Choose 200–300 modeled orders, then start the opt-in client-side run.";
+  if (simulation.started && !simulation.stoppedByUser && !simulation.completionReason) {
+    stageTitle = ready > 0 ? "Dispatching ready orders" : "Dispatch complete";
+    stageDetail = ready > 0
+      ? `${ready} ready orders remain; matching nearby available riders while respecting two-order capacity.`
+      : `${active} assigned orders are in transit and ${delivered} have been delivered.`;
+  } else if (simulation.started && simulation.stoppedByUser) {
+    stageTitle = "Model stopped";
+    stageDetail = `${assigned} assigned, ${delivered} delivered; captured counts remain visible.`;
+  } else if (complete) {
+    stageTitle = "Modeled deliveries complete";
+    stageDetail = `${delivered} modeled orders delivered; ${duplicateCount} duplicate assignments and ${simulation.capacityViolations} modeled capacity violations.`;
+  } else if (simulation.completionReason === "timeout") {
+    stageTitle = "120-second model timeout";
+    stageDetail = `${delivered} modeled orders delivered, ${ready} remain ready/unassigned, ${active} in transit; ${duplicateCount} duplicate assignments and ${simulation.capacityViolations} modeled capacity violations.`;
+  }
+  $("#simulation-stage-title").textContent = stageTitle;
+  $("#simulation-stage-detail").textContent = stageDetail;
+  if (!simulation.started) {
+    $("#simulation-result").textContent = "No model run started.";
+  } else if (simulation.timer) {
+    $("#simulation-result").textContent = "Accelerated browser model running. This is not an API/DB/Redis/worker load test.";
+  } else if (simulation.stoppedByUser) {
+    $("#simulation-result").textContent = "Model stopped by you. Counters show the model state captured at stop. This is not backend performance evidence.";
+  } else if (complete) {
+    $("#simulation-result").textContent = "Model complete: browser-only estimates shown. It is not proof of real backend concurrency.";
+  } else if (simulation.completionReason === "timeout") {
+    $("#simulation-result").textContent = "The 120-second model window ended before every modeled delivery completed. This is not backend performance evidence.";
+  }
+}
+
+function stopClientSimulation(reason = "user") {
+  const wasRunning = Boolean(simulation.timer);
+  if (simulation.timer) clearInterval(simulation.timer);
+  simulation.timer = null;
+  $("#simulation-start").disabled = false;
+  $("#simulation-stop").disabled = true;
+  $("#simulation-status").textContent = reason === "complete" ? "Model complete" : reason === "timeout" ? "120s timeout" : "Model stopped";
+  simulation.stoppedByUser = reason === "user";
+  simulation.completionReason = reason === "complete" || reason === "timeout" ? reason : null;
+  renderSimulation();
+}
+
+$("#simulation-start").addEventListener("click", () => {
+  simulation.started = true;
+  simulation.stoppedByUser = false;
+  simulation.completionReason = null;
+  $("#simulation-status").textContent = "Running model";
+  $("#simulation-start").disabled = true;
+  $("#simulation-stop").disabled = false;
+  createClientSimulation(Number($("#simulation-orders").value));
+  $("#simulation-result").textContent = "Accelerated browser model running. This is not an API/DB/Redis/worker load test.";
+  simulation.timer = setInterval(stepClientSimulation, 250);
+});
+$("#simulation-stop").addEventListener("click", () => stopClientSimulation("user"));
 
 checkHealth();
 

@@ -35,6 +35,105 @@
           </div>
         </section>
 
+        <section class="panel simulation-panel" id="challenge-simulation" aria-labelledby="simulation-title">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">OPT-IN WEBSITE DEMO · MODEL ONLY</p>
+              <h2 id="simulation-title">India AI Open scale simulation</h2>
+            </div>
+            <span class="status-pill" id="simulation-status">Ready</span>
+          </div>
+          <p class="panel-copy">
+            <strong>Why this load visualization exists:</strong> it makes the challenge scenario easy to inspect
+            visually: ready orders are matched to nearby available riders, rider capacity is respected, and
+            assigned orders progress toward delivery. This browser-side model does <strong>not</strong> use the API,
+            worker, PostgreSQL or Redis, create writes, or prove the real two-minute backend target. It can demonstrate
+            the flow and invariants in an interface; only an isolated real-API run can measure backend performance.
+          </p>
+          <div class="simulation-controls">
+            <label>Orders
+              <select id="simulation-orders">
+                <option value="200">200 orders</option>
+                <option value="250">250 orders</option>
+                <option value="300" selected>300 orders</option>
+              </select>
+            </label>
+            <button class="secondary-button" id="simulation-start" type="button">Start 100-rider model</button>
+            <button class="text-button" id="simulation-stop" type="button" disabled>Stop</button>
+          </div>
+          <div class="simulation-metrics" aria-label="Simulation results">
+            <article><span>Virtual time</span><strong id="simulation-time">0 / 120s</strong></article>
+            <article><span>Assigned</span><strong id="simulation-assigned">—</strong></article>
+            <article><span>Delivered</span><strong id="simulation-delivered">—</strong></article>
+            <article><span>Duplicate assignments</span><strong id="simulation-duplicates">—</strong></article>
+            <article><span>Capacity violations</span><strong id="simulation-capacity">—</strong></article>
+          </div>
+          <div class="simulation-stage" aria-live="polite">
+            <span class="simulation-stage-dot" aria-hidden="true"></span>
+            <div><strong id="simulation-stage-title">Waiting to start</strong><small id="simulation-stage-detail">Choose 200–300 modeled orders, then start the opt-in client-side run.</small></div>
+          </div>
+          <div class="simulation-legend" aria-label="Simulation legend">
+            <span><i class="legend-ready"></i>Ready order</span>
+            <span><i class="legend-assigned"></i>Assigned / in transit</span>
+            <span><i class="legend-delivered"></i>Delivered</span>
+            <span><i class="legend-rider"></i>Available rider</span>
+            <span><i class="legend-rider-active"></i>Rider at capacity</span>
+          </div>
+          <div class="simulation-state-counts" aria-label="Current modeled states">
+            <span>Ready <strong id="simulation-ready-count">—</strong></span>
+            <span>Assigned <strong id="simulation-active-count">—</strong></span>
+            <span>Delivered <strong id="simulation-delivered-count">—</strong></span>
+          </div>
+          <div id="simulation-map" class="simulation-map" aria-label="Live map showing modeled rider and order positions">
+            <div class="simulation-map-fallback" aria-hidden="true">
+              <span class="simulation-road road-one"></span>
+              <span class="simulation-road road-two"></span>
+              <span class="simulation-road road-three"></span>
+              <span class="simulation-zone zone-north">North modeled extent</span>
+              <span class="simulation-zone zone-center">Dispatch center</span>
+              <span class="simulation-zone zone-south">South modeled extent</span>
+              <span class="simulation-fallback-label">Modeled schematic · loading real map tiles</span>
+            </div>
+            <div class="simulation-map-tiles" aria-hidden="true"></div>
+          </div>
+          <p class="simulation-map-caption" id="simulation-map-caption">
+            Modeled positions are shown. Up to 90 of 300 order markers may be displayed; overlapping or shared locations represent multiple modeled orders.
+          </p>
+          <p class="tool-readout" id="simulation-result">No model run started.</p>
+        </section>
+
+        <section class="panel architecture-panel" aria-labelledby="architecture-title">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">CHALLENGE PRESENTATION</p>
+              <h2 id="architecture-title">Required backend vs optional frontend</h2>
+            </div>
+          </div>
+          <div class="architecture-grid">
+            <article>
+              <h3>Required backend behavior</h3>
+              <ul>
+                <li>Order API and legal lifecycle transitions.</li>
+                <li>Async queue/worker dispatch; never dispatch inline in the HTTP request.</li>
+                <li>Concurrent-safe nearest-rider assignment and capacity protection.</li>
+                <li>Five-second rider pings, Redis/geo-equivalent storage and offline TTL.</li>
+                <li>SSE/WebSocket tracking with live rider location and ETA.</li>
+                <li>Signed, idempotent payment webhook and payment gate.</li>
+                <li>Grounded support from actual order/dispatch data.</li>
+              </ul>
+            </article>
+            <article>
+              <h3>Optional frontend</h3>
+              <ul>
+                <li>A console for operating and observing backend flows.</li>
+                <li>Map/tracking presentation, model-only visualization and demo status.</li>
+                <li>Frontend polish may demonstrate the solution but cannot prove backend concurrency.</li>
+              </ul>
+            </article>
+          </div>
+          <p class="panel-copy">The live backend flow above may show real values only when the documented API and SSE return them. Waiting, unavailable and error states are not fabricated.</p>
+        </section>
+
         <section class="summary-grid" aria-label="Current route status">
           <article class="summary-card">
             <span class="summary-label">Orders on route</span>
