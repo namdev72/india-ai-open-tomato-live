@@ -21,6 +21,17 @@ flowchart LR
 
 The API and queue worker are modules in one deployable process. The worker polls PostgreSQL and never runs the dispatch search inside an order HTTP handler. If the app is scaled to multiple processes, PostgreSQL `FOR UPDATE SKIP LOCKED` partitions job claims and Redis Pub/Sub fans tracking changes to every gateway process.
 
+## Console and simulation presentation
+
+The optional web console has two separate flows:
+
+- **Real dispatch walkthrough:** local/demo or deployed API actors and orders may enter the production API flow when explicitly started. This flow depends on the Fastify API, PostgreSQL, Redis, the dispatch worker and SSE/tracking routes.
+- **Browser-only scale model:** an opt-in 100-rider/200–300-order visualization is a presentation aid, not a backend load test. Starting it makes no API request and creates no backend/test data. It advances modeled ready, assigned/in-transit and delivered states in the browser and shows modeled assigned/delivered, duplicate-assignment and capacity-violation counters.
+
+The model map uses the existing Web Mercator projection approach and can display OSM tiles. Tiles are optional presentation data: loading, tile failure and timeout states are handled as a clearly labeled modeled schematic fallback rather than as real tile coverage or backend observations. The model may sample up to 90 order markers and rider/order overlap can make individual markers indistinguishable. Sampling and overlap must be interpreted as display limitations, not as evidence about the 300 modeled counts or real rider assignments.
+
+This browser model does not implement the PostgreSQL queue, Redis GEO/heartbeats, HTTP worker leases, 30-second offer timeout, or real concurrent locking. The offline CLI model and browser model also do not verify the real 100-rider/300-order integration. Real load evidence requires a separate, isolated PostgreSQL/Redis/API/worker run with `scripts/simulate.mjs` or equivalent and must be documented separately.
+
 ## Order and payment lifecycle
 
 ```mermaid

@@ -37,6 +37,12 @@ Dispatch waits two seconds after an order becomes READY to catch a second order 
 For the 100-rider / 300-order load scenario, run `npm run simulate` after starting the API with `EVAL_MODE=true`. Its two-minute clock includes actor and order seeding, then rider offer acceptance and moving 5 second location pings. At the end it reconciles every order's assigned rider with the API, measures capacity violations and duplicate assignments, and exits nonzero if the setup misses its window or a check fails. Set `API_URL` and optionally `SIM_DURATION_SECONDS` to change the target and run time.
 
 Without PostgreSQL or Redis, `npm run simulate:offline` runs a fast in-memory concurrency model with 100 riders, 300 orders, duplicate queue jobs, capacity two, and virtual five-second pings. It checks single assignment and capacity invariants. Its PASS result is model-only; it does not validate the production worker, SQL locking, Redis GEO, or actual two-minute API throughput.
+### Opt-in browser scale model
+
+The console also includes a separate opt-in, browser-only 100-rider visualization for 200, 250, or 300 modeled orders. It starts only from the **Start 100-rider model** control and creates no API requests or backend/test data. Its modeled flow matches ready orders to nearby available riders, limits rider load to the model's capacity, advances assigned trips toward delivery, and reports modeled assigned/delivered, duplicate-assignment, and capacity-violation counts.
+
+The browser model uses a responsive projected map. OSM tiles are optional display tiles: it first shows a loading state, can switch to a clearly labeled schematic fallback if tiles fail or time out, and otherwise projects the modeled points over loaded tiles using the same Web Mercator coordinate approach as the existing tracking map. Up to 90 order markers are sampled in the map, and rider/marker overlap is possible; these dots are not a claim that every counted order or rider has an individually distinguishable marker. The model has no PostgreSQL, Redis, dispatch worker, offer lease, or HTTP/queue concurrency semantics and must not be presented as backend load evidence. The real API runner is `scripts/simulate.mjs`; the real 100-rider/300-order integration/load run is not verified by this browser model.
+
 
 ## Required API contract
 
