@@ -138,6 +138,31 @@ $env:API_URL = "http://localhost:3000"
 npm test
 ```
 
+## Submission readiness
+
+### Test logins
+
+The normal `/api/auth/register` and `/api/auth/login` routes create customer, restaurant, rider, and admin JWT sessions. Evaluation actors created by `POST /api/eval/actors` are isolated and disposable; their returned tokens are the test logins for the load run. No shared challenge credentials are stored in this repository.
+
+### Feature status
+
+| Area | Status |
+| --- | --- |
+| Auth and role enforcement | Implemented |
+| Order state machine and idempotency | Implemented |
+| Redis GEO and heartbeat offline detection | Implemented |
+| Durable concurrent dispatch and 30-second offers | Implemented; requires PostgreSQL/Redis integration run |
+| SSE tracking and ETA | Implemented |
+| Signed, idempotent payment webhook | Implemented |
+| Grounded AI support tools | Implemented |
+| 100-rider / 300-order simulator | Included |
+| Surge-aware assignment and rate limiting | Implemented |
+| Batching 2 orders on one route | Not implemented |
+
+### AI usage log
+
+AI-assisted tools were used for implementation drafting, test scaffolding, documentation, and code review. Final architecture, state transitions, concurrency controls, and repository changes were inspected and edited in this project; the submitter is responsible for understanding and operating the deployed system.
+
 ## Engineering notes
 
 - **Double assignment:** the worker locks the order row before creating an offer; it locks the rider profile before reserving capacity. A partial unique index permits only one pending offer per order. Acceptance and timeout processing serialize on the same order row.

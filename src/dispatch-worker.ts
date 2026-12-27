@@ -147,7 +147,7 @@ async function drain(): Promise<void> {
           WHERE (state = 'PENDING' AND run_at <= now())
              OR (state = 'RUNNING' AND locked_until < now())
           ORDER BY run_at, created_at
-          LIMIT 12 FOR UPDATE SKIP LOCKED
+          LIMIT 200 FOR UPDATE SKIP LOCKED
        )
        UPDATE dispatch_jobs j
           SET state = 'RUNNING', attempts = j.attempts + 1, locked_until = now() + interval '90 seconds'
